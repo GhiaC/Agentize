@@ -31,6 +31,13 @@ func (r *PostgresStore) Insert(ctx context.Context, rec Record, tokenHash string
 		return err
 	}
 	defer tx.Rollback()
+	if err := insertCredential(ctx, tx, rec, tokenHash); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func insertCredential(ctx context.Context, tx *sql.Tx, rec Record, tokenHash string) error {
 	// Serialize issuance for one owner across every server instance.
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "agentize-mcp:"+rec.Owner); err != nil {
 		return err
@@ -42,11 +49,11 @@ func (r *PostgresStore) Insert(ctx context.Context, rec Record, tokenHash string
 	if active >= maxActiveCredentials {
 		return ErrLimit
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO mcp_credentials (id, owner, name, token_hash, scopes, expires_at, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`, rec.ID, rec.Owner, rec.Name, tokenHash, pq.Array(rec.Scopes), rec.ExpiresAt, rec.CreatedAt)
+	_, err := tx.ExecContext(ctx, `INSERT INTO mcp_credentials (id, owner, name, token_hash, scopes, expires_at, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`, rec.ID, rec.Owner, rec.Name, tokenHash, pq.Array(rec.Scopes), rec.ExpiresAt, rec.CreatedAt)
 	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (r *PostgresStore) List(ctx context.Context, owner string) ([]Record, error) {

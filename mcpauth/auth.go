@@ -186,6 +186,24 @@ func (s *Service) Issue(ctx context.Context, owner, name string, ttlDays int) (I
 
 // IssueWithScopes narrows the host's allowed scopes. A nil list uses its configured grant.
 func (s *Service) IssueWithScopes(ctx context.Context, owner, name string, ttlDays int, requested []string) (Issued, error) {
+	if ttlDays == 0 {
+		ttlDays = defaultTTLDays
+	}
+	if ttlDays < 1 || ttlDays > maxTTLDays {
+		return Issued{}, ErrInvalid
+	}
+	return s.IssueFor(ctx, owner, name, time.Duration(ttlDays)*24*time.Hour, requested)
+}
+
+// IssueFor issues a credential for an exact duration, retaining the host scope grant.
+func (s *Service) IssueFor(ctx context.Context, owner, name string, ttl time.Duration, requested []string) (Issued, error) {
+	return s.issueFor(ctx, owner, name, ttl, requested, true)
+}
+
+func (s *Service) issueFor(ctx context.Context, owner, name string, ttl time.Duration, requested []string, checkOwner bool) (Issued, error) {
+	if ttl <= 0 || ttl > maxTTLDays*24*time.Hour {
+		return Issued{}, ErrInvalid
+	}
 	scopes := append([]string(nil), s.scopes...)
 	if requested != nil {
 		if len(requested) == 0 {
@@ -210,14 +228,10 @@ func (s *Service) IssueWithScopes(ctx context.Context, owner, name string, ttlDa
 	if err != nil {
 		return Issued{}, err
 	}
-	if ttlDays == 0 {
-		ttlDays = defaultTTLDays
-	}
-	if ttlDays < 1 || ttlDays > maxTTLDays {
-		return Issued{}, fmt.Errorf("%w: expiry must be 1 to %d days", ErrInvalid, maxTTLDays)
-	}
-	if err := s.userAllowed(ctx, owner); err != nil {
-		return Issued{}, err
+	if checkOwner {
+		if err := s.userAllowed(ctx, owner); err != nil {
+			return Issued{}, err
+		}
 	}
 	active, err := s.store.CountActive(ctx, owner, s.now())
 	if err != nil {
@@ -236,7 +250,7 @@ func (s *Service) IssueWithScopes(ctx context.Context, owner, name string, ttlDa
 		Owner:     owner,
 		Name:      name,
 		Scopes:    scopes,
-		ExpiresAt: now.Add(time.Duration(ttlDays) * 24 * time.Hour),
+		ExpiresAt: now.Add(ttl),
 		CreatedAt: now,
 	}
 	if err := s.store.Insert(ctx, rec, hashToken(raw)); err != nil {

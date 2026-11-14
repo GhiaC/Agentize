@@ -139,6 +139,13 @@ func (p *engineMCP) catalog(ctx context.Context, principal mcpauth.Principal) (m
 		}
 		entries[entry.tool.Name] = entry
 	}
+	for alias, canonical := range map[string]string{"open_file": "open_node", "close_file": "close_node"} {
+		if entry, ok := entries["agentize_tool_"+canonical]; ok && p.e.Functions.Has(alias) {
+			entry.function = alias
+			entry.tool.Name = "agentize_tool_" + alias
+			entries[entry.tool.Name] = entry
+		}
+	}
 	return entries, nil
 }
 func (p *engineMCP) List(ctx context.Context, principal mcpauth.Principal) ([]mcpserver.Tool, error) {

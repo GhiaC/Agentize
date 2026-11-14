@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"sort"
@@ -18,8 +19,8 @@ import (
 //
 // It embeds the Store interface, so every method is a straight pass-through; the
 // methods below add only a timing observation. The in-memory visited-node
-// helpers and the trivial accessors (Close, BackendInfo) are intentionally NOT
-// timed — they do no I/O — and fall through to the embedded Store unchanged.
+// helpers and BackendInfo fall through to the embedded Store. Optional backend
+// contracts are forwarded explicitly below.
 type meteredStore struct {
 	Store
 	backend string
@@ -586,3 +587,20 @@ var (
 	_ Store      = (*meteredStore)(nil)
 	_ Maintainer = (*meteredStore)(nil)
 )
+
+func (m *meteredStore) ClaimMCPToolRun(ctx context.Context, userID, sessionID, tool string) (*model.SessionRun, error) {
+	claimer, ok := m.Store.(interface {
+		ClaimMCPToolRun(context.Context, string, string, string) (*model.SessionRun, error)
+	})
+	if !ok {
+		return nil, fmt.Errorf("store: durable MCP admission unavailable")
+	}
+	defer m.observe(m.begin("ClaimMCPToolRun"))
+	return claimer.ClaimMCPToolRun(ctx, userID, sessionID, tool)
+}
+func (m *meteredStore) Close() error {
+	if closer, ok := m.Store.(interface{ Close() error }); ok {
+		return closer.Close()
+	}
+	return nil
+}
