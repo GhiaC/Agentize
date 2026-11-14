@@ -28,7 +28,7 @@ type Approval struct {
 }
 
 // InitApprovals installs the host approval surface alongside the credential ledger.
-func (r *PostgresStore) InitApprovals(ctx context.Context) error {
+func (r *SQLStore) InitApprovals(ctx context.Context) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -52,7 +52,7 @@ func (r *PostgresStore) InitApprovals(ctx context.Context) error {
 }
 
 func (s *Service) RequestApproval(ctx context.Context, owner, identity, name string, ttl, deadline time.Duration) (Approval, string, error) {
-	r, ok := s.store.(*PostgresStore)
+	r, ok := s.store.(*SQLStore)
 	if !ok || ttl <= 0 || ttl > maxTTLDays*24*time.Hour || deadline <= 0 || deadline > 15*time.Minute || identity == "" {
 		return Approval{}, "", ErrInvalid
 	}
@@ -95,13 +95,13 @@ func (s *Service) RequestApproval(ctx context.Context, owner, identity, name str
 	return a, secret, nil
 }
 
-func (r *PostgresStore) BindApprovalMessage(ctx context.Context, id, owner string, chat int64, message int) error {
+func (r *SQLStore) BindApprovalMessage(ctx context.Context, id, owner string, chat int64, message int) error {
 	result, err := r.db.ExecContext(ctx, `UPDATE mcp_approvals SET chat_id=$3,message_id=$4 WHERE id=$1 AND owner=$2 AND status='pending' AND chat_id=0 AND message_id=0 AND expires_at>now()`, id, owner, chat, message)
 	return changedApproval(result, err)
 }
 
 func (s *Service) DecideApproval(ctx context.Context, id, owner string, chat int64, message int, approved bool) error {
-	r, ok := s.store.(*PostgresStore)
+	r, ok := s.store.(*SQLStore)
 	if !ok {
 		return ErrUnavailable
 	}
@@ -144,7 +144,7 @@ func scanApproval(row credentialScanner) (Approval, string, error) {
 const approvalColumns = `id,owner,identity,name,secret_hash,status,ttl_ns,scopes,expires_at,chat_id,message_id,credential_id`
 
 func (s *Service) ApprovalStatus(ctx context.Context, id, owner, identity, secret string) (Approval, error) {
-	r, ok := s.store.(*PostgresStore)
+	r, ok := s.store.(*SQLStore)
 	if !ok {
 		return Approval{}, ErrUnavailable
 	}
@@ -170,7 +170,7 @@ func (s *Service) ApprovalStatus(ctx context.Context, id, owner, identity, secre
 // ConsumeApproval commits the one-time receipt and token hash in one transaction.
 // A failed/uncertain HTTP delivery must be recovered by revoking, never reissuing.
 func (s *Service) ConsumeApproval(ctx context.Context, id, owner, identity, secret string) (Issued, error) {
-	r, ok := s.store.(*PostgresStore)
+	r, ok := s.store.(*SQLStore)
 	if !ok {
 		return Issued{}, ErrUnavailable
 	}
@@ -211,7 +211,7 @@ func (s *Service) ConsumeApproval(ctx context.Context, id, owner, identity, secr
 
 type approvalTransaction struct {
 	Store
-	tx *sql.Tx
+	tx *ledgerTx
 }
 
 func (r approvalTransaction) CountActive(ctx context.Context, owner string, now time.Time) (int, error) {
@@ -224,7 +224,7 @@ func (r approvalTransaction) Insert(ctx context.Context, rec Record, hash string
 }
 
 func (s *Service) CancelApproval(ctx context.Context, id, owner, identity, secret string) error {
-	r, ok := s.store.(*PostgresStore)
+	r, ok := s.store.(*SQLStore)
 	if !ok {
 		return ErrUnavailable
 	}

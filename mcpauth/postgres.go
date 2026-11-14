@@ -12,19 +12,22 @@ import (
 	"github.com/lib/pq"
 )
 
-// PostgresStore is the PostgreSQL store for private MCP tokens and command admission.
-type PostgresStore struct{ db *sql.DB }
+// SQLStore persists MCP credentials, approvals, admission and usage.
+type SQLStore struct{ db *ledgerDB }
 
-func NewPostgresStore(db *sql.DB) *PostgresStore {
+// PostgresStore preserves the original PostgreSQL API.
+type PostgresStore = SQLStore
+
+func NewPostgresStore(db *sql.DB) *SQLStore {
 	if db == nil {
 		return nil
 	}
-	return &PostgresStore{db: db}
+	return &SQLStore{db: &ledgerDB{DB: db}}
 }
 
-func (r *PostgresStore) Insert(ctx context.Context, rec Record, tokenHash string) error {
+func (r *SQLStore) Insert(ctx context.Context, rec Record, tokenHash string) error {
 	if r == nil || r.db == nil {
-		return errors.New("mcp credentials: postgres is required")
+		return errors.New("mcp credentials: SQL storage is required")
 	}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -37,7 +40,7 @@ func (r *PostgresStore) Insert(ctx context.Context, rec Record, tokenHash string
 	return tx.Commit()
 }
 
-func insertCredential(ctx context.Context, tx *sql.Tx, rec Record, tokenHash string) error {
+func insertCredential(ctx context.Context, tx *ledgerTx, rec Record, tokenHash string) error {
 	// Serialize issuance for one owner across every server instance.
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "agentize-mcp:"+rec.Owner); err != nil {
 		return err
@@ -56,9 +59,9 @@ func insertCredential(ctx context.Context, tx *sql.Tx, rec Record, tokenHash str
 	return nil
 }
 
-func (r *PostgresStore) List(ctx context.Context, owner string) ([]Record, error) {
+func (r *SQLStore) List(ctx context.Context, owner string) ([]Record, error) {
 	if r == nil || r.db == nil {
-		return nil, errors.New("mcp credentials: postgres is required")
+		return nil, errors.New("mcp credentials: SQL storage is required")
 	}
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, owner, name, scopes, expires_at, revoked_at, created_at, last_used_at
@@ -78,9 +81,9 @@ func (r *PostgresStore) List(ctx context.Context, owner string) ([]Record, error
 	return out, rows.Err()
 }
 
-func (r *PostgresStore) Revoke(ctx context.Context, owner, id string, at time.Time) (bool, error) {
+func (r *SQLStore) Revoke(ctx context.Context, owner, id string, at time.Time) (bool, error) {
 	if r == nil || r.db == nil {
-		return false, errors.New("mcp credentials: postgres is required")
+		return false, errors.New("mcp credentials: SQL storage is required")
 	}
 	res, err := r.db.ExecContext(ctx, `
 		UPDATE mcp_credentials SET revoked_at=$3
@@ -106,9 +109,9 @@ func (r *PostgresStore) Revoke(ctx context.Context, owner, id string, at time.Ti
 	return true, nil
 }
 
-func (r *PostgresStore) FindByHash(ctx context.Context, hash string) (Record, bool, error) {
+func (r *SQLStore) FindByHash(ctx context.Context, hash string) (Record, bool, error) {
 	if r == nil || r.db == nil {
-		return Record{}, false, errors.New("mcp credentials: postgres is required")
+		return Record{}, false, errors.New("mcp credentials: SQL storage is required")
 	}
 	row := r.db.QueryRowContext(ctx, `
 		SELECT id, owner, name, scopes, expires_at, revoked_at, created_at, last_used_at
@@ -123,9 +126,9 @@ func (r *PostgresStore) FindByHash(ctx context.Context, hash string) (Record, bo
 	return rec, true, nil
 }
 
-func (r *PostgresStore) CountActive(ctx context.Context, owner string, now time.Time) (int, error) {
+func (r *SQLStore) CountActive(ctx context.Context, owner string, now time.Time) (int, error) {
 	if r == nil || r.db == nil {
-		return 0, errors.New("mcp credentials: postgres is required")
+		return 0, errors.New("mcp credentials: SQL storage is required")
 	}
 	var n int
 	err := r.db.QueryRowContext(ctx, `
@@ -134,9 +137,9 @@ func (r *PostgresStore) CountActive(ctx context.Context, owner string, now time.
 	return n, err
 }
 
-func (r *PostgresStore) Touch(ctx context.Context, id string, at time.Time) error {
+func (r *SQLStore) Touch(ctx context.Context, id string, at time.Time) error {
 	if r == nil || r.db == nil {
-		return errors.New("mcp credentials: postgres is required")
+		return errors.New("mcp credentials: SQL storage is required")
 	}
 	_, err := r.db.ExecContext(ctx, `UPDATE mcp_credentials SET last_used_at=$2 WHERE id=$1`, id, at)
 	return err
@@ -162,9 +165,9 @@ func scanCredential(row credentialScanner) (Record, error) {
 	return rec, nil
 }
 
-func (r *PostgresStore) Begin(ctx context.Context, admission toolruntime.Admission) (toolruntime.Receipt, error) {
+func (r *SQLStore) Begin(ctx context.Context, admission toolruntime.Admission) (toolruntime.Receipt, error) {
 	if r == nil || r.db == nil {
-		return nil, errors.New("mcp credentials: postgres is required")
+		return nil, errors.New("mcp credentials: SQL storage is required")
 	}
 	_, err := r.db.ExecContext(ctx, `
 		INSERT INTO mcp_invocations (
@@ -180,13 +183,13 @@ func (r *PostgresStore) Begin(ctx context.Context, admission toolruntime.Admissi
 }
 
 type invocationReceipt struct {
-	db *sql.DB
+	db *ledgerDB
 	id string
 }
 
-func (r *PostgresStore) RecordUsage(ctx context.Context, usage Usage) error {
+func (r *SQLStore) RecordUsage(ctx context.Context, usage Usage) error {
 	if r == nil || r.db == nil {
-		return errors.New("mcp credentials: postgres is required")
+		return errors.New("mcp credentials: SQL storage is required")
 	}
 	if strings.TrimSpace(usage.UserID) == "" || strings.TrimSpace(usage.CredentialID) == "" || strings.TrimSpace(usage.Tool) == "" || strings.TrimSpace(usage.Outcome) == "" {
 		return errors.New("mcp usage: owner, credential, tool, and outcome are required")
@@ -201,9 +204,9 @@ func (r *PostgresStore) RecordUsage(ctx context.Context, usage Usage) error {
 	return err
 }
 
-func (r *PostgresStore) UsageSummary(ctx context.Context, owner string, query UsageQuery) (UsageSummary, error) {
+func (r *SQLStore) UsageSummary(ctx context.Context, owner string, query UsageQuery) (UsageSummary, error) {
 	if r == nil || r.db == nil {
-		return UsageSummary{}, errors.New("mcp credentials: postgres is required")
+		return UsageSummary{}, errors.New("mcp credentials: SQL storage is required")
 	}
 	limit := query.Limit
 	if limit <= 0 || limit > 50 {
