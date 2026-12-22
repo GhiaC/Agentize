@@ -36,6 +36,14 @@ import (
 //     identically on every backend.
 type Store interface {
 	model.FileOperationStore
+	PutFileGrant(*model.FileGrant) error
+	GetFileGrant(string) (*model.FileGrant, error)
+	GetActiveFileGrant(owner, fileID, grantee string) (*model.FileGrant, error)
+	ListFileGrantsByOwnerFile(owner, fileID string) ([]*model.FileGrant, error)
+	ListFileGrantsByGrantee(grantee string) ([]*model.FileGrant, error)
+	RevokeFileGrant(grantID, owner string) error
+	RevokeFileGrantsForFile(owner, fileID string) error
+	RevokeTicketFileGrants(owner, fileID, ticketID string) error
 	// Sessions: Get, Put, Delete, List, GetNextSessionSeq.
 	model.SessionStore
 	// Read/aggregate operations and DeleteUserData used by the debug UI.

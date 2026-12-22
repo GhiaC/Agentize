@@ -112,8 +112,8 @@ func TestPostgreSQLSchemaHasProductionIndexes(t *testing.T) {
 		}
 	}
 	latest := postgreSQLMigrations[len(postgreSQLMigrations)-1]
-	if latest.version != 8 || !strings.Contains(latest.sql, "CREATE TABLE IF NOT EXISTS mcp_credentials") {
-		t.Fatalf("latest PostgreSQL migration = %d, want MCP version 8", latest.version)
+	if latest.version != 9 || !strings.Contains(latest.sql, "CREATE TABLE IF NOT EXISTS file_grants") {
+		t.Fatalf("latest PostgreSQL migration = %d, want file grants version 9", latest.version)
 	}
 	if !strings.Contains(postgreSQLSchema, "CREATE TABLE IF NOT EXISTS session_runs") {
 		t.Fatal("fresh PostgreSQL schema missing session_runs")

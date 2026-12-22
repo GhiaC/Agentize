@@ -80,17 +80,28 @@ func (s *ChatService) Send(ctx context.Context, scope ChatScope, key, fileID str
 	if err := s.ValidateScope(scope); err != nil {
 		return result, err
 	}
-	file, err := s.Store.GetUserFileForUser(scope.UserID, fileID)
+	file, err := s.readableFile(scope.UserID, fileID, "")
 	if err != nil || file == nil || file.MIMEType == FolderMIME {
 		return result, fmt.Errorf("file is unavailable")
 	}
-	op := &model.FileOperation{UserID: scope.UserID, Key: key, Kind: "delivery", State: "sending", File: file}
+	return s.sendResolved(ctx, scope.UserID, scope, key, file, sender)
+}
+
+func (s *ChatService) sendResolved(ctx context.Context, recipient string, scope ChatScope, key string, file *model.UserFile, sender FileSender) (DeliveryResult, error) {
+	result := DeliveryResult{FileID: file.FileID, State: "failed"}
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	if sender == nil {
+		return result, fmt.Errorf("file sender is unavailable")
+	}
+	op := &model.FileOperation{UserID: recipient, Key: key, Kind: "delivery", State: "sending", File: file}
 	claimed, previous, err := s.Store.ClaimFileOperation(ctx, op)
 	if err != nil {
 		return result, err
 	}
 	if !claimed {
-		if previous.Kind != "delivery" || previous.File == nil || previous.File.FileID != fileID {
+		if previous.Kind != "delivery" || previous.File == nil || previous.File.FileID != file.FileID {
 			return result, fmt.Errorf("delivery key does not match file")
 		}
 		result.State = previous.State
@@ -110,7 +121,7 @@ func (s *ChatService) Send(ctx context.Context, scope ChatScope, key, fileID str
 		if err := ctx.Err(); err != nil {
 			result.ErrorCode = "canceled"
 		} else {
-			receipt, sendErr := sender.SendFile(ctx, scope.UserID, file, stream)
+			receipt, sendErr := sender.SendFile(ctx, recipient, file, stream)
 			if sendErr == nil && receipt.ID != "" {
 				result.State = "sent"
 				result.Receipt = receipt.ID
@@ -130,7 +141,7 @@ func (s *ChatService) Send(ctx context.Context, scope ChatScope, key, fileID str
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if ok, err := s.Store.UpdateFileOperation(finish, op, op.Revision); err != nil || !ok {
-		return DeliveryResult{FileID: fileID, State: "unknown", ErrorCode: "receipt_not_persisted"}, fmt.Errorf("delivery receipt could not be persisted")
+		return DeliveryResult{FileID: file.FileID, State: "unknown", ErrorCode: "receipt_not_persisted"}, fmt.Errorf("delivery receipt could not be persisted")
 	}
 	return result, nil
 }

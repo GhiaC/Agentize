@@ -319,26 +319,40 @@ func ManageFilesToolDefinition() openai.Tool {
 		Type: openai.ToolTypeFunction,
 		Function: &openai.FunctionDefinition{
 			Name: "manage_files",
-			Description: "Manage the current user's files (documents they sent or that were generated for them). Actions:\n" +
-				"- list: filter, sort, and paginate the user's files (file_id, name, type, size, summary).\n" +
-				"- read: load a file by file_id. Text files return their content (use offset/limit lines for large files); image files are loaded into your vision context so you can see them.\n" +
-				"- grep: search text files for 'query' (regex) and return matching lines with line numbers; pass file_id to search one file, omit it to search all the user's text files.\n" +
+			Description: "Manage the current user's files (documents they sent or that were generated for them) and files shared with them. Actions:\n" +
+				"- list: filter, sort, and paginate owned files and files shared with this user (file_id, name, type, size, summary).\n" +
+				"- read: load a file by file_id. Shared files may also need owner_user_id. Text files return their content (use offset/limit lines for large files); image files are loaded into your vision context so you can see them.\n" +
+				"- grep: search text files for 'query' (regex) and return matching lines with line numbers; pass file_id to search one file, omit it to search owned and shared text files.\n" +
 				"- save: store 'content' as a new text file named 'name'; returns the new file_id.\n" +
-				"- edit: edit a text file in place — replace text, replace a line range, or overwrite the whole file.\n" +
-				"- edit_image: edit an image file (file_id) per 'instruction' using an image model; the edited image is saved as a NEW independent file and its file_id is returned.\n" +
+				"- edit: edit an owned text file in place — replace text, replace a line range, or overwrite the whole file.\n" +
+				"- edit_image: edit an owned image file (file_id) per 'instruction' using an image model; the edited image is saved as a NEW independent file and its file_id is returned.\n" +
 				"- delete: permanently delete an owned file's bytes and metadata.\n" +
-				"- send: send an owned file privately to the current user; check the returned delivery state before claiming success.",
+				"- send: send an owned or shared file privately to the current user; check the returned delivery state before claiming success.\n" +
+				"- share: grant another user read/download access to an owned file_id; requires grantee_user_id and optional reason.\n" +
+				"- unshare: revoke another user's access to an owned file_id; requires grantee_user_id.",
 			Parameters: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
 					"action": map[string]interface{}{
 						"type":        "string",
-						"enum":        []string{"list", "read", "grep", "save", "edit", "edit_image", "delete", "send"},
+						"enum":        []string{"list", "read", "grep", "save", "edit", "edit_image", "delete", "send", "share", "unshare"},
 						"description": "The operation to perform.",
 					},
 					"file_id": map[string]interface{}{
 						"type":        "string",
-						"description": "Target file id. Required for read, edit, edit_image, delete, and send; optional for grep.",
+						"description": "Target file id. Required for read, edit, edit_image, delete, send, share, and unshare; optional for grep.",
+					},
+					"owner_user_id": map[string]interface{}{
+						"type":        "string",
+						"description": "Owner of a shared file when file_id alone is ambiguous.",
+					},
+					"grantee_user_id": map[string]interface{}{
+						"type":        "string",
+						"description": "User who should receive or lose access for share/unshare.",
+					},
+					"reason": map[string]interface{}{
+						"type":        "string",
+						"description": "Optional reason recorded on a share grant.",
 					},
 					"name": map[string]interface{}{
 						"type":        "string",
@@ -469,8 +483,14 @@ func (e *Engine) manageFilesFunction() model.ToolFunction {
 		case "delete":
 			s, opErr := e.manageFilesDelete(userID, args)
 			return recordFileOp("delete", start, s, opErr)
+		case "share":
+			s, opErr := e.manageFilesShare(userID, args)
+			return recordFileOp("share", start, s, opErr)
+		case "unshare":
+			s, opErr := e.manageFilesUnshare(userID, args)
+			return recordFileOp("unshare", start, s, opErr)
 		default:
-			return fmt.Sprintf("Unknown action %q. Valid actions: list, read, grep, save, edit, edit_image, delete, send.", action), nil
+			return fmt.Sprintf("Unknown action %q. Valid actions: list, read, grep, save, edit, edit_image, delete, send, share, unshare.", action), nil
 		}
 	}
 }
@@ -484,7 +504,7 @@ func recordFileOp(op string, start time.Time, result string, opErr error) (strin
 
 // manageFilesList returns a compact listing of the user's files.
 func (e *Engine) manageFilesList(userID string, args map[string]interface{}) (string, error) {
-	files, err := e.ListUserFiles(userID)
+	files, err := e.ListAccessibleUserFiles(userID)
 	if err != nil {
 		return fmt.Sprintf("Error listing files: %v", err), err
 	}
@@ -570,8 +590,12 @@ func (e *Engine) manageFilesList(userID string, args map[string]interface{}) (st
 		if f.ParentFileID != "" {
 			derived = fmt.Sprintf(" | from=%s", f.ParentFileID)
 		}
-		b.WriteString(fmt.Sprintf("- id=%s | name=%s | type=%s | %d bytes | %s%s | %s\n",
-			f.FileID, f.Name, f.MIMEType, f.Size, f.Source, derived, summary))
+		shared := ""
+		if f.UserID != "" && f.UserID != userID {
+			shared = fmt.Sprintf(" | shared_from=%s", f.UserID)
+		}
+		b.WriteString(fmt.Sprintf("- id=%s | name=%s | type=%s | %d bytes | %s%s%s | %s\n",
+			f.FileID, f.Name, f.MIMEType, f.Size, f.Source, derived, shared, summary))
 	}
 	if end < total {
 		b.WriteString(fmt.Sprintf("Next page: page=%d (remaining %d).\n", page+1, total-end))
@@ -592,7 +616,7 @@ func (e *Engine) manageFilesRead(userID string, args map[string]interface{}) (st
 		status = "error"
 		return "Error: file_id is required for action=read.", nil
 	}
-	meta, errMsg := e.getOwnedFileMeta(userID, fileID)
+	meta, errMsg := e.getReadableFileMeta(userID, fileID, stringArg(args, "owner_user_id"))
 	if errMsg != "" {
 		status = "error"
 		return errMsg, nil
@@ -672,13 +696,13 @@ func (e *Engine) manageFilesGrep(userID string, args map[string]interface{}) (st
 	// Determine the set of files to search.
 	var files []*model.UserFile
 	if fileID, _ := args["file_id"].(string); fileID != "" {
-		meta, errMsg := e.getOwnedFileMeta(userID, fileID)
+		meta, errMsg := e.getReadableFileMeta(userID, fileID, stringArg(args, "owner_user_id"))
 		if errMsg != "" {
 			return errMsg, errManageFiles
 		}
 		files = []*model.UserFile{meta}
 	} else {
-		all, err := e.ListUserFiles(userID)
+		all, err := e.ListAccessibleUserFiles(userID)
 		if err != nil {
 			return fmt.Sprintf("Error listing files: %v", err), err
 		}
@@ -866,6 +890,129 @@ func (e *Engine) manageFilesDelete(userID string, args map[string]interface{}) (
 
 // getOwnedFileMeta loads a file's metadata and verifies the user owns it.
 // Returns a non-empty error string (for the LLM) when not found or not owned.
+func (e *Engine) ListAccessibleUserFiles(userID string) ([]*model.UserFile, error) {
+	files, err := e.ListUserFiles(userID)
+	if err != nil {
+		return nil, err
+	}
+	grants, err := e.Sessions.ListFileGrantsByGrantee(userID)
+	if err != nil {
+		return nil, err
+	}
+	for _, grant := range grants {
+		if grant == nil || !grant.Active() {
+			continue
+		}
+		file, err := e.Sessions.GetUserFileForUser(grant.OwnerUserID, grant.FileID)
+		if err != nil || file == nil {
+			continue
+		}
+		files = append(files, file)
+	}
+	return files, nil
+}
+
+func (e *Engine) GrantUserFile(owner, fileID, grantee, reason, source, ticketID string) (*model.FileGrant, error) {
+	if strings.TrimSpace(owner) == "" || strings.TrimSpace(fileID) == "" || strings.TrimSpace(grantee) == "" {
+		return nil, fmt.Errorf("owner, file, and grantee are required")
+	}
+	if owner == grantee {
+		return nil, fmt.Errorf("cannot share a file with its owner")
+	}
+	meta, errMsg := e.getOwnedFileMeta(owner, fileID)
+	if errMsg != "" {
+		return nil, fmt.Errorf("file not found: %s", fileID)
+	}
+	if meta.MIMEType == filemanager.FolderMIME {
+		return nil, fmt.Errorf("cannot share a directory")
+	}
+	if source == "" {
+		source = model.FileGrantSourceManual
+	}
+	grant := &model.FileGrant{OwnerUserID: owner, FileID: fileID, GranteeUserID: grantee, Reason: strings.TrimSpace(reason), Source: source, TicketID: ticketID, CreatedAt: time.Now()}
+	if err := e.Sessions.PutFileGrant(grant); err != nil {
+		return nil, err
+	}
+	return grant, nil
+}
+
+func (e *Engine) RevokeUserFileGrant(owner, fileID, grantee string) error {
+	grant, err := e.Sessions.GetActiveFileGrant(owner, fileID, grantee)
+	if err != nil {
+		return err
+	}
+	if grant == nil {
+		return fmt.Errorf("grant not found")
+	}
+	return e.Sessions.RevokeFileGrant(grant.GrantID, owner)
+}
+
+func (e *Engine) manageFilesShare(userID string, args map[string]interface{}) (string, error) {
+	fileID, err := getStringArg(args, "file_id")
+	if err != nil {
+		return "", err
+	}
+	grantee, err := getStringArg(args, "grantee_user_id")
+	if err != nil {
+		return "", err
+	}
+	grant, err := e.GrantUserFile(userID, fileID, grantee, stringArg(args, "reason"), model.FileGrantSourceAI, "")
+	if err != nil {
+		return fmt.Sprintf("Error sharing file: %v", err), errManageFiles
+	}
+	return fmt.Sprintf("Shared file %s with %s (grant_id=%s).", fileID, grantee, grant.GrantID), nil
+}
+
+func (e *Engine) manageFilesUnshare(userID string, args map[string]interface{}) (string, error) {
+	fileID, err := getStringArg(args, "file_id")
+	if err != nil {
+		return "", err
+	}
+	grantee, err := getStringArg(args, "grantee_user_id")
+	if err != nil {
+		return "", err
+	}
+	if err := e.RevokeUserFileGrant(userID, fileID, grantee); err != nil {
+		return fmt.Sprintf("Error revoking share: %v", err), errManageFiles
+	}
+	return fmt.Sprintf("Revoked access to file %s for %s.", fileID, grantee), nil
+}
+
+func (e *Engine) getReadableFileMeta(userID, fileID, ownerHint string) (*model.UserFile, string) {
+	if ownerHint == "" || ownerHint == userID {
+		if meta, errMsg := e.getOwnedFileMeta(userID, fileID); errMsg == "" {
+			return meta, ""
+		} else if ownerHint == userID {
+			return nil, errMsg
+		}
+	}
+	grants, err := e.Sessions.ListFileGrantsByGrantee(userID)
+	if err != nil {
+		return nil, fmt.Sprintf("Error loading file: %v", err)
+	}
+	var match *model.FileGrant
+	for _, grant := range grants {
+		if grant == nil || !grant.Active() || grant.FileID != fileID {
+			continue
+		}
+		if ownerHint != "" && grant.OwnerUserID != ownerHint {
+			continue
+		}
+		if match != nil && match.OwnerUserID != grant.OwnerUserID {
+			return nil, "owner_user_id is required for this shared file."
+		}
+		match = grant
+	}
+	if match == nil {
+		return nil, fmt.Sprintf("File not found: %s", fileID)
+	}
+	meta, err := e.Sessions.GetUserFileForUser(match.OwnerUserID, match.FileID)
+	if err != nil || meta == nil {
+		return nil, fmt.Sprintf("File not found: %s", fileID)
+	}
+	return meta, ""
+}
+
 func (e *Engine) getOwnedFileMeta(userID, fileID string) (*model.UserFile, string) {
 	st, ok := e.userFiles()
 	if !ok {

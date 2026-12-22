@@ -49,9 +49,15 @@ type ChatBackend interface {
 	model.FileOperationStore
 	PutUserFile(*model.UserFile) error
 	GetUserFileForUser(string, string) (*model.UserFile, error)
+	GetUserFilesByUser(string) ([]*model.UserFile, error)
 	DeleteUserFileForUser(string, string) error
 	GetUserSession(string, string) (*model.Session, error)
 	GetUserConversation(string, string) (*model.Conversation, error)
+	GetFileGrant(string) (*model.FileGrant, error)
+	ListFileGrantsByGrantee(string) ([]*model.FileGrant, error)
+	ListFileGrantsByOwnerFile(owner, fileID string) ([]*model.FileGrant, error)
+	RevokeFileGrant(grantID, owner string) error
+	RevokeTicketFileGrants(owner, fileID, ticketID string) error
 }
 type ChatService struct {
 	Store ChatBackend
@@ -219,8 +225,12 @@ func (s *ChatService) ingest(ctx context.Context, scope ChatScope, parentKey, ke
 		return nil, err
 	}
 	ownerHash := OperationKey("owner", scope.UserID)
+	owned, err := s.Store.GetUserFilesByUser(scope.UserID)
+	if err != nil {
+		return nil, err
+	}
 	file := &model.UserFile{FileID: id, UserID: scope.UserID, SessionID: scope.SessionID,
-		Name:       path.Join(scope.Folder(), "uploads", key[:24], SafeName(attachment.Name)),
+		Name:       UniquePath(scope.Folder(), attachment.Name, OccupiedNames(owned)),
 		StorageKey: ownerHash + "/" + id, Source: model.FileSourceUploaded, CreatedAt: time.Now(),
 		Details: model.FileDetails{ConversationID: scope.ConversationID, IngestionKey: key}}
 	op := &model.FileOperation{UserID: scope.UserID, Key: key, Kind: "upload", State: "pending", File: file, ParentKey: parentKey}

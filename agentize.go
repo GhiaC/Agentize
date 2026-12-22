@@ -13,6 +13,7 @@ import (
 	"github.com/ghiac/agentize/debuger"
 	"github.com/ghiac/agentize/debuger/ui"
 	"github.com/ghiac/agentize/engine"
+	"github.com/ghiac/agentize/filemanager"
 	"github.com/ghiac/agentize/filestore"
 	"github.com/ghiac/agentize/fsrepo"
 	"github.com/ghiac/agentize/imageedit"
@@ -223,6 +224,9 @@ func NewWithOptions(path string, opts *Options) (*Agentize, error) {
 	// Required before any ProcessMessage to avoid nil pointer dereference on sessionProgress.
 	if err := eng.Init(); err != nil {
 		return nil, fmt.Errorf("failed to initialize engine: %w", err)
+	}
+	if err := filemanager.FlattenChatFilePaths(fullStore); err != nil {
+		return nil, fmt.Errorf("failed to flatten chat file paths: %w", err)
 	}
 
 	// Register every platform tool on the host (or default) registry, including

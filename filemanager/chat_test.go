@@ -135,8 +135,12 @@ func TestChatFilesPersistenceAndIsolation(t *testing.T) {
 			if first.FileID == second.FileID || first.Name == second.Name {
 				t.Fatal("same-named files overwritten")
 			}
-			if !strings.HasPrefix(first.Name, "chats/"+f.scope.ConversationID+"/uploads/") || strings.Contains(first.Name, "..") {
+			wantPrefix := "chats/" + f.scope.ConversationID + "/"
+			if !strings.HasPrefix(first.Name, wantPrefix) || strings.Contains(first.Name, "/uploads/") || strings.Contains(first.Name, "..") || strings.Count(strings.TrimPrefix(first.Name, wantPrefix), "/") != 0 {
 				t.Fatal("unsafe virtual path")
+			}
+			if first.Name != wantPrefix+"notes.txt" || second.Name != wantPrefix+"notes (2).txt" {
+				t.Fatalf("collision names: %s %s", first.Name, second.Name)
 			}
 			if first.Details.LineCount == nil || *first.Details.LineCount != 3 || first.Details.SHA256 == "" {
 				t.Fatal("missing inspection metadata")

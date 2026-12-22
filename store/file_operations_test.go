@@ -33,14 +33,14 @@ func TestConversationFileMigrationPreservesLegacyRows(t *testing.T) {
 				t.Fatal(err)
 			}
 			if backend == "postgres" {
-				if _, err := st.db.Exec(`DELETE FROM schema_version WHERE version=7`); err != nil {
+				if _, err := st.db.Exec(`DELETE FROM schema_version WHERE version>=7`); err != nil {
 					t.Fatal(err)
 				}
 				if err := initPostgreSQLSchema(context.Background(), st.db); err != nil {
 					t.Fatal(err)
 				}
 			} else {
-				if _, err := st.db.Exec(`DELETE FROM schema_version WHERE version=21`); err != nil {
+				if _, err := st.db.Exec(`DELETE FROM schema_version WHERE version>=21`); err != nil {
 					t.Fatal(err)
 				}
 				if err := st.runMigrations(); err != nil {

@@ -807,6 +807,9 @@ func (s *MongoDBStore) DeleteUserData(userID string) error {
 			return err
 		}
 	}
+	if _, err := s.database.Collection("file_grants").DeleteMany(ctx, bson.M{"$or": []bson.M{{"owner_user_id": userID}, {"grantee_user_id": userID}}}); err != nil {
+		return err
+	}
 	// Delete user_files by user_id
 	if _, err := s.userFilesCollection.DeleteMany(ctx, userFilter); err != nil {
 		return fmt.Errorf("failed to delete user_files: %w", err)
@@ -2095,6 +2098,9 @@ func (s *MongoDBStore) DeleteUserFileForUser(userID, fileID string) error {
 		if _, err := s.userFilesCollection.DeleteOne(ctx, bson.M{"user_id": userID, "_id": fileID}); err != nil {
 			return fmt.Errorf("failed to delete user file: %w", err)
 		}
+	}
+	if err := s.RevokeFileGrantsForFile(userID, fileID); err != nil {
+		return err
 	}
 	auditDeletion("user_file", fileID, userID)
 	return nil

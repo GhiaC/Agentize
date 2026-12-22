@@ -476,6 +476,7 @@ var postgreSQLMigrations = []postgreSQLMigration{
 	{6, "durable admission metadata", `ALTER TABLE session_runs ADD COLUMN IF NOT EXISTS metadata TEXT NOT NULL DEFAULT '{}'`},
 	{7, "conversation file metadata and operations", `ALTER TABLE user_files ADD COLUMN IF NOT EXISTS details TEXT NOT NULL DEFAULT '{}';` + fileOperationsSchema},
 	{8, "shared MCP authentication and audit", mcpauth.PostgreSQLSchema},
+	{9, "file grants", fileGrantsSchema},
 }
 
 // Foreign keys are intentionally omitted on session/user children: Delete of a

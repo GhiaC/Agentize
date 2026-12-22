@@ -16,7 +16,6 @@ import (
 	"github.com/ghiac/agentize/log"
 	"github.com/ghiac/agentize/metrics"
 	"github.com/ghiac/agentize/model"
-	"path"
 )
 
 // userFileStore is the subset of store methods used for user files. Engine.Sessions
@@ -144,7 +143,21 @@ func (e *Engine) recordUserFile(userID, sessionID, name, mimeType string, source
 	} else if conversation != nil {
 		details.ConversationID = conversation.ConversationID
 		if source == model.FileSourceGenerated && !strings.HasPrefix(name, "chats/") {
-			name = path.Join("chats", conversation.ConversationID, "generated", fileID, filemanager.SafeName(name))
+			existing, listErr := st.GetUserFilesByUser(session.UserID)
+			if listErr != nil {
+				return nil, listErr
+			}
+			name = filemanager.UniquePath("chats/"+conversation.ConversationID, name, filemanager.OccupiedNames(existing))
+		} else if source == model.FileSourceUploaded && !strings.Contains(name, "/") {
+			existing, listErr := st.GetUserFilesByUser(session.UserID)
+			if listErr != nil {
+				return nil, listErr
+			}
+			folder := "sessions/" + sessionID
+			if conversation != nil {
+				folder = "chats/" + conversation.ConversationID
+			}
+			name = filemanager.UniquePath(folder, name, filemanager.OccupiedNames(existing))
 		}
 	}
 	key := fmt.Sprintf("%s/%s-%s", session.UserID, fileID, sanitizeFileName(name))

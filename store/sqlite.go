@@ -542,6 +542,9 @@ var sqliteMigrations = []sqliteMigration{
 		}
 		return execAll(tx, fileOperationsSchema)
 	}},
+	{22, "file grants", func(tx *sql.Tx) error {
+		return execAll(tx, fileGrantsSchema)
+	}},
 }
 
 // runMigrations applies every migration newer than the recorded schema version.
@@ -862,6 +865,9 @@ func (s *SQLiteStore) DeleteUserData(userID string) error {
 		if _, err := tx.Exec("DELETE FROM "+table+" WHERE user_id = ?", userID); err != nil {
 			return err
 		}
+	}
+	if _, err := tx.Exec("DELETE FROM file_grants WHERE owner_user_id = ? OR grantee_user_id = ?", userID, userID); err != nil {
+		return err
 	}
 	// Delete in order (child tables first, then sessions, then update user).
 	// summarization_logs / tool_calls / opened_files also match by session_id so
@@ -2187,6 +2193,9 @@ func (s *SQLiteStore) DeleteUserFileForUser(userID, fileID string) error {
 
 	if _, err := s.execWrite("DELETE FROM user_files WHERE user_id = ? AND file_id = ?", userID, fileID); err != nil {
 		return fmt.Errorf("failed to delete user file: %w", err)
+	}
+	if _, err := s.execWrite("UPDATE file_grants SET revoked_at=? WHERE owner_user_id=? AND file_id=? AND revoked_at=0", time.Now().Unix(), userID, fileID); err != nil {
+		return fmt.Errorf("failed to revoke file grants: %w", err)
 	}
 	auditDeletion("user_file", fileID, userID)
 	return nil
