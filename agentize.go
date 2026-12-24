@@ -112,7 +112,7 @@ type Options struct {
 	// SessionStore allows providing a custom session store
 	SessionStore store.SessionStore
 	// Repository allows providing an existing repository instead of creating a new one
-	Repository *fsrepo.NodeRepository
+	Repository fsrepo.Repository
 	// FunctionRegistry allows providing an existing function registry instead of creating a new one
 	FunctionRegistry *model.FunctionRegistry
 	// FileStore allows providing a custom pluggable byte storage for user files.
@@ -141,7 +141,7 @@ func New(path string) (*Agentize, error) {
 // NewWithOptions creates a new Agentize instance with custom options
 func NewWithOptions(path string, opts *Options) (*Agentize, error) {
 	// Use existing repository or create a new one
-	var repo *fsrepo.NodeRepository
+	var repo fsrepo.Repository
 	var err error
 	if opts != nil && opts.Repository != nil {
 		repo = opts.Repository
@@ -409,7 +409,7 @@ func (ag *Agentize) ReloadNode(path string) error {
 // ============================================================================
 
 // GetRepository returns the underlying repository
-func (ag *Agentize) GetRepository() *fsrepo.NodeRepository {
+func (ag *Agentize) GetRepository() fsrepo.Repository {
 	return ag.engine.Repo
 }
 

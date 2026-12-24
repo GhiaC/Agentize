@@ -88,7 +88,7 @@ type Engine struct {
 	// KnowledgeMemberships resolves trusted host-managed roles and groups, never model arguments.
 	KnowledgeMemberships func(userID string) (roles, groups []string)
 	knowledgeToolNames   sync.Map
-	Repo                 *fsrepo.NodeRepository
+	Repo                 fsrepo.Repository
 	Sessions             store.Store
 	Functions            *model.FunctionRegistry
 	Executor             ToolExecutor
