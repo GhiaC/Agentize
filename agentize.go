@@ -383,14 +383,42 @@ func (ag *Agentize) GetNodePaths() []string {
 	return paths
 }
 
-// Reload reloads all nodes from the filesystem
+// Reload rebuilds the in-memory node cache from the current repository.
+// The previous cache stays visible until the replacement tree loads successfully.
 func (ag *Agentize) Reload() error {
-	ag.mu.Lock()
-	ag.nodes = make(map[string]*model.Node)
+	if ag == nil || ag.engine == nil || ag.engine.Repo == nil {
+		return fmt.Errorf("agentize is not initialized")
+	}
 	ag.engine.Repo.InvalidateCache("")
+	next := make(map[string]*model.Node)
+	if err := loadNodeRecursive(ag.engine.Repo, next, "root"); err != nil {
+		return err
+	}
+	ag.mu.Lock()
+	ag.nodes = next
 	ag.mu.Unlock()
+	return nil
+}
 
-	return ag.loadAllNodes()
+func loadNodeRecursive(repo fsrepo.Repository, nodes map[string]*model.Node, path string) error {
+	if _, exists := nodes[path]; exists {
+		return nil
+	}
+	node, err := repo.LoadNode(path)
+	if err != nil {
+		return fmt.Errorf("failed to load node %s: %w", path, err)
+	}
+	nodes[path] = node
+	children, err := repo.GetChildren(path)
+	if err != nil {
+		return nil
+	}
+	for _, childPath := range children {
+		if err := loadNodeRecursive(repo, nodes, childPath); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ReloadNode reloads a specific node from the filesystem

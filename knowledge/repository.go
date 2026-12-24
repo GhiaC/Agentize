@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/ghiac/agentize/fsrepo"
 	"sort"
 	"strings"
 
+	"github.com/ghiac/agentize/fsrepo"
 	"github.com/ghiac/agentize/model"
 )
+
+var _ fsrepo.Repository = (*Repository)(nil)
 
 // Repository exposes the effective, read-only knowledge state produced by the
 // single mutation worker. It never writes baseline files or event storage.

@@ -142,10 +142,24 @@ func NewWorker(treeID string, baseline State, store EventStore) (*Worker, error)
 	return &Worker{treeID: treeID, baseline: State{Nodes: base, BaselineHash: baselineHash(base)}, state: cloneNodes(base), store: store}, nil
 }
 
+func (w *Worker) TreeID() string {
+	if w == nil {
+		return ""
+	}
+	return w.treeID
+}
+
 func (w *Worker) State() State {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return State{Nodes: cloneNodes(w.state), BaselineHash: w.baseline.BaselineHash, AppliedSequence: w.sequence}
+}
+
+func (w *Worker) History(ctx context.Context) ([]Event, error) {
+	if w == nil || w.store == nil {
+		return nil, fmt.Errorf("event store is required")
+	}
+	return w.store.List(ctx, w.treeID)
 }
 
 func (w *Worker) Replay(ctx context.Context) error {
@@ -264,6 +278,15 @@ func applyEvent(nodes map[string]Node, event Event) error {
 		nodes[p] = command.Node
 	case UpdateNode:
 		node := nodes[p]
+		if command.Node.Title != "" {
+			node.Title = command.Node.Title
+		}
+		if command.Node.Description != "" {
+			node.Description = command.Node.Description
+		}
+		if command.Node.Summary != "" {
+			node.Summary = command.Node.Summary
+		}
 		node.Content = command.Content
 		nodes[p] = node
 	case DeleteNode:
